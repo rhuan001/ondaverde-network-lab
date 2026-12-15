@@ -1,12 +1,12 @@
 ﻿# 01 — pfSense and VLANs
 
-**Status:** em curso. Concluídas a criação da VM FW01, a configuração das 6 placas de rede e a instalação do pfSense com a WAN e a LAN (VLAN 10); falta configurar as interfaces das VLANs 20 a 50.
+**Status:** concluída. A FW01 (pfSense CE 2.9.2) está instalada, com a WAN e as 5 VLANs do lab configuradas, e as VLANs foram testadas a partir de um PC cliente (PC01).
 
 ---
 
 ## 1. Objective
 
-Criar a firewall da Ondaverde (FW01), com pfSense CE, que vai ser o router e a firewall de toda a rede. A FW01 liga a Internet (WAN) às 5 VLANs montadas no lab e é o gateway (.1) de cada uma.
+Criar a firewall da Ondaverde (FW01), com pfSense CE, que é o router e a firewall de toda a rede. A FW01 liga a Internet (WAN) às 5 VLANs montadas no lab e é o gateway (.1) de cada uma.
 
 ---
 
@@ -64,7 +64,7 @@ A interface gráfica do VirtualBox só permite configurar 4 placas de rede. As p
 
 ---
 
-## 5. Verification
+## 5. Adapter Verification
 
 **Command**
 ```powershell
@@ -98,15 +98,9 @@ A LAN (em1) foi configurada logo durante a instalação com os valores da VLAN 1
 
 No fim da instalação, o ISO foi removido da drive ótica virtual, para a VM arrancar a partir do disco.
 
-**Result**
-```text
-WAN (wan) -> em0 -> v4/DHCP4: 10.0.2.15/24
-LAN (lan) -> em1 -> v4: 10.10.10.1/24
-```
-
 ---
 
-## 7. Connectivity Tests
+## 7. FW01 Connectivity Tests
 
 Testes feitos a partir da consola da FW01 (opção 7, Ping host).
 
@@ -126,16 +120,112 @@ round-trip min/avg/max/stddev = 12.502/13.011/13.485/0.402 ms
 
 O primeiro teste confirma que a WAN tem acesso à Internet. O segundo confirma que a FW01 resolve nomes de domínio.
 
+---
+
+## 8. Interface Configuration
+
+As placas em2 a em5 foram atribuídas na consola (opção 1, Assign Interfaces) e configuradas com IP estático (opção 2, Set interface(s) IP address).
+
+| Interface | NIC | IPv4 (gateway) | VLAN | DHCP |
+|---|---|---|---|---|
+| WAN | em0 | 10.0.2.15/24 (DHCP) | Internet | Cliente |
+| LAN | em1 | 10.10.10.1/24 | 10, Administrativo | .100 – .199 |
+| OPT1 | em2 | 10.10.20.1/24 | 20, Operacional | .100 – .199 |
+| OPT2 | em3 | 10.10.30.1/24 | 30, TI | .100 – .199 |
+| OPT3 | em4 | 10.10.40.1/24 | 40, Servidores | Desativado |
+| OPT4 | em5 | 10.10.50.1/24 | 50, DMZ | Desativado |
+
+As VLANs 40 e 50 não têm servidor DHCP porque só alojam servidores, que usam IP fixo. Um servidor com IP variável (por exemplo, o DC01, que é o DNS da rede) poderia deixar de ser encontrado pelos outros equipamentos.
+
+![pfSense console menu](../screenshots/01-pfsense/04-pfsense-console-menu.png)
+
+---
+
+## 9. VLAN Tests
+
+Os testes foram feitos com o PC01, mudando a rede interna da sua placa no VirtualBox para simular a ligação a cada VLAN.
+
+| Setting | Value |
+|---|---|
+| Name | PC01 |
+| OS | Windows 11 Enterprise (avaliação, build 26300) |
+| RAM / CPU | 4096 MB / 2 |
+| Disk | 64 GB |
+| Security | TPM 2.0, EFI e Secure Boot ativos |
+| Network | 1 placa, só em rede interna (sem NAT) |
+| Account | Conta local de administrador |
+
+O PC01 não tem placa NAT: o acesso à Internet passa obrigatoriamente pela FW01.
+
+### 9.1 VLAN 10 (Administrativo)
+
+**Result**
 ```text
- FW01 ──► em0 (10.0.2.15) ──► NAT VirtualBox (gateway) ──► Internet
-                                                              │
-                                                              ▼
-                                                 8.8.8.8 / google.com
+IPv4 Address . . . : 10.10.10.100
+Subnet Mask  . . . : 255.255.255.0
+Default Gateway  . : 10.10.10.1
+DHCP Server  . . . : 10.10.10.1
+DNS Servers  . . . : 10.10.10.1
+```
+
+O PC01 recebeu o primeiro IP do intervalo DHCP e respondeu com sucesso aos pings para o gateway (4/4) e para `google.com` (4/4).
+
+O ping para o gateway devolveu `TTL=64` (valor inicial do FreeBSD, sem routers pelo meio). O ping para `google.com` devolveu `TTL=254`, um a menos do que o valor 255 com que o NAT do VirtualBox responde, o que indica que o tráfego passou por um router: a FW01.
+
+![PC01 VLAN 10 test](../screenshots/01-pfsense/05-pc01-vlan10-test.png)
+
+### 9.2 VLAN 20 (Operacional)
+
+O PC01 recebeu o IP `10.10.20.100` e o gateway `10.10.20.1` por DHCP, mas o ping para o gateway falhou (0/4, `Request timed out`).
+
+As interfaces OPT não têm regras de firewall por defeito, por isso todo o tráfego de entrada é bloqueado ("default deny"). O DHCP funciona porque o pfSense cria automaticamente as regras necessárias quando o servidor DHCP é ativado numa interface.
+
+![PC01 VLAN 20 default deny](../screenshots/01-pfsense/06-pc01-vlan20-default-deny.png)
+
+**Firewall log (FW01, opção 10, Filter Logs)**
+```text
+Dec 15 11:31:27 pfSense filterlog[39035]: 1,6,,1000000103,em2,match,block,in,4,0x0,,128,10837,0,none,1,icmp,60,10.10.20.100,10.10.20.1,request,1,340
+```
+
+| Field | Value | Meaning |
+|---|---|---|
+| Tracker | 1000000103 | Regra "Default deny" do pfSense |
+| Interface | em2 | OPT1 (VLAN 20) |
+| Action | block, in | Pacote bloqueado à entrada |
+| TTL | 128 | Valor inicial típico do Windows |
+| Protocol | icmp (request) | Ping |
+| Source → Destination | 10.10.20.100 → 10.10.20.1 | PC01 → gateway da VLAN 20 |
+
+Além do ping, os logs registaram vários pedidos DNS bloqueados (UDP e TCP para a porta 53) do PC01 para `10.10.20.1`. O DHCP indica a FW01 como servidor DNS, mas não existe nenhuma regra que permita esse tráfego.
+
+![FW01 filter logs](../screenshots/01-pfsense/07-fw01-filter-logs-default-deny.png)
+
+### 9.3 VLAN 40 (Servidores)
+
+Sem servidor DHCP, o pedido de IP falhou (`unable to contact your DHCP server`) e o Windows atribuiu a si próprio um endereço APIPA (`169.254.212.211/16`), sem gateway.
+
+![PC01 VLAN 40 no DHCP](../screenshots/01-pfsense/08-pc01-vlan40-no-dhcp.png)
+
+### 9.4 Summary
+
+| VLAN | DHCP | Ping to gateway | Result |
+|---|---|---|---|
+| 10 | ✅ 10.10.10.100 | ✅ | Acesso à Internet através da FW01 |
+| 20 | ✅ 10.10.20.100 | ❌ bloqueado | Default deny (sem regras na OPT1) |
+| 30 | — | — | Mesma configuração da VLAN 20; não testada separadamente |
+| 40 | ❌ APIPA | — | Sem DHCP, como previsto para servidores |
+| 50 | — | — | Mesma configuração da VLAN 40; não testada separadamente |
+
+```text
+ PC01 (VLAN 20) ──► em2 / OPT1 ──► Default deny ──► block
+                                         │
+                                         ▼
+                              filterlog (Filter Logs)
 ```
 
 ---
 
-## 8. Lab vs Real Network
+## 10. Lab vs Real Network
 
 Numa empresa real, a firewall teria uma única placa ligada a uma porta trunk 802.1Q de um switch, com uma subinterface por VLAN. No lab, cada VLAN usa uma placa e uma rede interna próprias. O resultado é equivalente: cada VLAN é um domínio de broadcast separado e o tráfego entre VLANs passa obrigatoriamente pela firewall.
 

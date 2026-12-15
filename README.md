@@ -77,7 +77,7 @@ No VirtualBox, cada VLAN é simulada com uma "Rede interna" ligada a uma placa d
 
 | Phase | Topic | Status |
 |---|---|---|
-| 1 | pfSense and VLANs | 🔄 In progress |
+| 1 | pfSense and VLANs | ✅ Completed |
 | 2 | Firewall rules | ⏳ Planned |
 | 3 | Active Directory | ⏳ Planned |
 | 4 | DNS | ⏳ Planned |
